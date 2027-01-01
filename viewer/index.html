@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --ink: #e9edf6; --dim: #98a3ba; --line: #ffffff24;
+    --surface: #0b0f1aee; --accent: #ffd479;
+    color-scheme: dark;
+    font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--ink); }
+  #stars, #graph, #labels { position: fixed; inset: 0; }
+  #stars, #labels { pointer-events: none; }
+  #labels span {
+    position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform;
+    font-size: 12px; text-shadow: 0 0 4px #000, 0 0 4px #000;
+  }
+  #labels .main { font-size: 14px; font-weight: 600; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  #legend { position: fixed; top: 18px; left: 20px; margin: 0; padding: 0; list-style: none;
+    font-size: 13px; color: var(--dim); pointer-events: none; }
+  #count { color: var(--ink); font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
+
+  #panel, #reply, #ask { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+  #panel { position: fixed; top: 16px; right: 16px; width: min(320px, calc(100vw - 32px));
+    max-height: calc(100vh - 120px); overflow: auto; padding: 18px 20px; }
+  #panel h2 { margin: 4px 32px 12px 0; font-size: 20px; line-height: 1.25; }
+  #panel p { margin: 0 0 16px; white-space: pre-line; color: #cdd5e5; }
+  #panel .group, #panel h3 { font-size: 13px; color: var(--dim); font-weight: 400; margin: 0; }
+  #close { position: absolute; top: 10px; right: 12px; width: 32px; height: 32px; font-size: 20px; line-height: 1; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chips button { border: 1px solid var(--line); border-radius: 99px; padding: 3px 11px; font-size: 13px; }
+  .chips button:hover { border-color: var(--ink); }
+
+  #dock { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%);
+    width: min(660px, calc(100vw - 32px)); }
+  #reply { padding: 14px 18px; margin-bottom: 10px; max-height: 45vh; overflow: auto; }
+  #question { color: var(--dim); font-size: 13px; }
+  #answer { margin-top: 4px; white-space: pre-line; }
+  #answer.error { color: #ff9d8f; }
+  #meta { margin-top: 10px; font-size: 12px; color: var(--dim); }
+  #ask { display: flex; padding: 6px; }
+  #ask:focus-within { border-color: var(--accent); }
+  #input { flex: 1; min-width: 0; padding: 8px 12px; font: inherit; color: inherit; background: none; border: 0; outline: 0; }
+  #input::placeholder { color: var(--dim); }
+  #send { padding: 8px 18px; border-radius: 8px; background: var(--accent); color: #1c1404; font-weight: 600; }
+  #mic { padding: 8px 12px; border-radius: 8px; line-height: 0; }
+  #mic[aria-pressed=true] { background: #7fe0a3; color: #06210f; }
+  #status { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 6px; padding: 0 6px; font-size: 13px; color: var(--dim); }
+  #status::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--state, #56607a); }
+  #status[data-state=listening] { --state: #7fe0a3; }
+  #status[data-state=heard] { --state: #6fb1ff; }
+  #status[data-state=thinking] { --state: var(--accent); }
+  #status[data-state=speaking] { --state: #f58ad0; }
+  #status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status button { flex: none; border: 1px solid var(--line); border-radius: 99px; padding: 3px 12px; }
+  #status button:not([aria-pressed=true]):hover { color: var(--ink); border-color: var(--ink); }
+  #hands-free[aria-pressed=true] { background: #7fe0a3; border-color: #7fe0a3; color: #06210f; }
+  #ask :disabled { opacity: .45; cursor: default; }
+  @media (max-width: 760px) {
+    #legend { display: none; }
+    #panel { max-height: 45vh; }
+  }
+</style>
+</head>
+<body>
+<canvas id="stars"></canvas>
+<div id="graph"></div>
+<div id="labels" aria-hidden="true"></div>
+<ul id="legend"></ul>
+
+<aside id="panel" aria-label="Note" hidden>
+  <button id="close" aria-label="Close note">×</button>
+  <div class="group" id="panel-group"></div>
+  <h2 id="panel-title"></h2>
+  <p id="panel-text"></p>
+  <h3 id="panel-linked">Linked notes</h3>
+  <div class="chips" id="panel-links"></div>
+</aside>
+
+<div id="dock">
+  <div id="reply" aria-live="polite" hidden>
+    <div id="question"></div>
+    <div id="answer"></div>
+    <div class="chips" id="sources"></div>
+    <div id="meta"></div>
+  </div>
+  <form id="ask">
+    <input id="input" placeholder="Ask your notes" aria-label="Ask your notes" autocomplete="off" autofocus>
+    <button id="mic" type="button" aria-label="Speak one question" aria-pressed="false" title="Speak one question">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <button id="send">Ask</button>
+  </form>
+  <div id="status">
+    <span id="status-text"></span>
+    <button id="stop" type="button" title="Escape also works" hidden>Stop</button>
+    <button id="hands-free" type="button" aria-pressed="false" title="Listen for sentences that start with Jarvis">Hands-free</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/3d-force-graph@1.82.0/dist/3d-force-graph.min.js"></script>
+<script src="graph-data.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const PALETTE = ["#6fb1ff", "#ff9f6b", "#7fe0a3", "#f58ad0", "#ffe066", "#b69cff", "#5fe0e0", "#ff7d7d", "#c8d68a", "#d9b08c"];
+const groups = [...new Set(GRAPH.nodes.map(n => n.group))];
+const colour = node => PALETTE[groups.indexOf(node.group) % PALETTE.length];
+
+// Built before the graph starts, because it replaces link ids with node objects.
+const neighbours = GRAPH.nodes.map(() => new Set());
+for (const { source, target } of GRAPH.links) {
+  neighbours[source].add(target);
+  neighbours[target].add(source);
+}
+
+function drawLegend() {
+  const count = document.createElement("li");
+  count.id = "count";
+  count.textContent = `${GRAPH.nodes.length} notes`;
+  $("legend").replaceChildren(count, ...groups.map((group, i) => {
+    const item = document.createElement("li");
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.style.background = PALETTE[i % PALETTE.length];
+    item.append(dot, group);
+    return item;
+  }));
+}
+drawLegend();
+
+// ---- graph
+let selected = null;        // index of the open note
+let lit = new Set();        // indexes shown at full brightness; empty = all
+let thinking = false;
+let lastTouch = -Infinity;  // when the user last moved the camera
+
+const linkLit = link => {
+  const a = link.source.id ?? link.source, b = link.target.id ?? link.target;
+  return selected === null ? lit.has(a) && lit.has(b) : a === selected || b === selected;
+};
+const nodeColour = node => !lit.size || lit.has(node.id) ? colour(node) : "#2b3244";
+const linkColour = link => linkLit(link) ? "#ffffff" : lit.size ? "#1d2433" : "#6f7f9f";
+
+let Graph = null;
+if (window.ForceGraph3D) {
+  Graph = new ForceGraph3D($("graph"), { controlType: "orbit", rendererConfig: { antialias: true, alpha: true } })
+    .backgroundColor("rgba(0,0,0,0)")
+    .showNavInfo(false)
+    .enableNodeDrag(false)
+    .nodeLabel(node => { const s = document.createElement("span"); s.textContent = node.label; return s.outerHTML; })
+    .nodeVal(node => 2 + neighbours[node.id].size)
+    .nodeResolution(12)
+    .nodeOpacity(1)
+    .nodeColor(nodeColour)
+    .linkColor(linkColour)
+    .linkOpacity(0.55)
+    .warmupTicks(80)
+    .cooldownTime(3000)
+    .onNodeClick(node => openNode(node.id))
+    .onBackgroundClick(closeNode)
+    .graphData(GRAPH);
+  Graph.renderer().setPixelRatio(1);  // keeps integrated graphics cool
+  Graph.controls().autoRotateSpeed = 0.5;
+  Graph.controls().addEventListener("start", () => { lastTouch = performance.now(); });
+  let framed = false;
+  Graph.onEngineStop(() => { if (!framed && selected === null) Graph.zoomToFit(800, 60); framed = true; });
+  addEventListener("resize", () => Graph.width(innerWidth).height(innerHeight));
+  requestAnimationFrame(frame);
+} else {
+  showReply("", "The 3D library could not be loaded. Check the internet connection and reload; questions still work.", true);
+}
+
+function light(indexes) {
+  lit = new Set(indexes);
+  if (!Graph) return;
+  Graph.nodeColor(nodeColour).linkColor(linkColour);
+  $("labels").replaceChildren(...[...lit].map(index => {
+    const label = document.createElement("span");
+    label.textContent = GRAPH.nodes[index].label;
+    label.dataset.index = index;
+    if (index === selected) label.className = "main";
+    return label;
+  }));
+}
+
+// ---- new notes
+// THE way a note joins the running galaxy: birth, link, pulse, fly.
+// Takes what add_note() on the server produced: the node, its links, its nearest note.
+// With show = false it only catches up quietly.
+let settleTimer = 0;
+
+async function addNote({ node, links, parent = null }, show = true) {
+  if (GRAPH.nodes.length < node.id) await catchUp(node.id);  // another tab added some first
+  if (GRAPH.nodes[node.id]) return;
+  const birthplace = GRAPH.nodes[parent ?? links[0]?.source] ?? { x: 0, y: 0, z: 0 };
+  const newborn = { ...node, x: birthplace.x + 2, y: birthplace.y + 2, z: birthplace.z + 2 };
+  const older = [...GRAPH.nodes];
+  GRAPH.nodes.push(newborn);
+  neighbours.push(new Set());
+  for (const { source, target } of links) {
+    GRAPH.links.push({ source, target });
+    neighbours[source].add(target);
+    neighbours[target].add(source);
+  }
+  if (!groups.includes(node.group)) groups.push(node.group);
+  drawLegend();
+  if (!Graph) return;
+
+  // Hold the other stars still while the new one drifts to its place.
+  for (const star of older) { star.fx = star.x; star.fy = star.y; star.fz = star.z; }
+  Graph.warmupTicks(0).cooldownTime(1600).graphData(GRAPH);
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => {
+    for (const star of GRAPH.nodes) star.fx = star.fy = star.fz = undefined;
+    if (show && !thinking) openNode(node.id);
+  }, 2000);
+  if (show) {
+    selected = null;
+    $("panel").hidden = true;
+    light([]);
+    flyTo(birthplace, 260, 600);  // centre the birth, clear of the reply card
+    pulse(newborn);
+  }
+}
+
+function pulse(node) {
+  const start = performance.now();
+  let halo = null;
+  (function step(now) {
+    const age = (now - start) / 3200;
+    const star = node.__threeObj;
+    if (star && !halo) {
+      halo = star.clone(false);
+      halo.material = star.material.clone();
+      halo.material.transparent = true;
+      halo.material.depthWrite = false;
+      halo.raycast = () => {};
+      star.add(halo);
+    }
+    if (halo) {
+      const beat = (age * 3) % 1;
+      halo.position.set(0, 0, 0);
+      halo.scale.setScalar(calm.matches ? 1.6 : 1 + beat * 3);
+      halo.material.opacity = Math.max(0, calm.matches ? 0.4 * (1 - age) : 0.6 * (1 - beat));
+    }
+    if (age < 1) return requestAnimationFrame(step);
+    if (halo) { halo.parent?.remove(halo); halo.material.dispose(); }
+  })(start);
+}
+
+// Adds notes that were created elsewhere (another tab) since this page loaded.
+async function catchUp(upTo = Infinity) {
+  const raw = await (await fetch("graph-data.js", { cache: "no-store" })).text();
+  const latest = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+  while (GRAPH.nodes.length < Math.min(upTo, latest.nodes.length)) {
+    const id = GRAPH.nodes.length;
+    await addNote({ node: latest.nodes[id], links: latest.links.filter(l => l.target === id) }, false);
+  }
+}
+
+function chip(index) {
+  const button = document.createElement("button");
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  dot.style.background = colour(GRAPH.nodes[index]);
+  button.type = "button";
+  button.append(dot, GRAPH.nodes[index].label);
+  button.onclick = () => openNode(index);
+  return button;
+}
+
+// Takes a node's index in GRAPH.nodes.
+function openNode(index) {
+  const node = GRAPH.nodes[index];
+  selected = index;
+  light([index, ...neighbours[index]]);
+  $("panel-group").textContent = node.group;
+  $("panel-title").textContent = node.label;
+  $("panel-text").textContent = node.excerpt;
+  $("panel-linked").hidden = !neighbours[index].size;
+  $("panel-links").replaceChildren(...[...neighbours[index]].map(chip));
+  $("panel").hidden = false;
+  $("panel").scrollTop = 0;
+  flyTo(node, 130, 1200);
+}
+
+function flyTo(node, distance, ms) {
+  if (!Graph) return;
+  const from = Graph.camera().position;
+  const away = [from.x - node.x, from.y - node.y, from.z - node.z];
+  const scale = distance / (Math.hypot(...away) || 1);
+  Graph.cameraPosition(
+    { x: node.x + away[0] * scale, y: node.y + away[1] * scale, z: node.z + away[2] * scale },
+    { x: node.x, y: node.y, z: node.z }, ms);
+}
+
+function closeNode() {
+  if (selected === null) return light([]);
+  selected = null;
+  $("panel").hidden = true;
+  light([]);
+  if (Graph) Graph.zoomToFit(1000, 60);
+}
+$("close").onclick = closeNode;
+
+// ---- starfield: 260 fixed directions, projected through the graph's camera
+const STARS = Array.from({ length: 260 }, () => {
+  const z = Math.random() * 2 - 1, angle = Math.random() * Math.PI * 2, r = Math.sqrt(1 - z * z);
+  return { x: r * Math.cos(angle), y: r * Math.sin(angle), z, size: Math.random() < 0.12 ? 2 : 1, glow: 0.25 + Math.random() * 0.6 };
+});
+const sky = $("stars").getContext("2d");
+let lastView = "";
+
+function drawStars(camera) {
+  const v = camera.matrixWorldInverse.elements, p = camera.projectionMatrix.elements;
+  const view = [innerWidth, innerHeight, ...[0, 1, 2, 4, 5, 6, 8, 9, 10].map(i => v[i].toFixed(4))].join();
+  if (view === lastView) return;
+  lastView = view;
+  const w = $("stars").width = innerWidth, h = $("stars").height = innerHeight;
+  sky.fillStyle = "#fff";
+  for (const s of STARS) {
+    const depth = -(v[2] * s.x + v[6] * s.y + v[10] * s.z);
+    if (depth <= 0.05) continue;
+    const x = (v[0] * s.x + v[4] * s.y + v[8] * s.z) * p[0] / depth;
+    const y = (v[1] * s.x + v[5] * s.y + v[9] * s.z) * p[5] / depth;
+    if (Math.abs(x) > 1 || Math.abs(y) > 1) continue;
+    sky.globalAlpha = s.glow;
+    sky.fillRect((x + 1) * w / 2, (1 - y) * h / 2, s.size, s.size);
+  }
+}
+
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function frame(now) {
+  Graph.controls().autoRotate = !thinking && $("status").dataset.state !== "speaking" && selected === null && !calm.matches && now - lastTouch > 4000;
+  const camera = Graph.camera();
+  drawStars(camera);
+  const m = camera.matrixWorldInverse.elements;
+  for (const label of $("labels").children) {
+    const node = GRAPH.nodes[label.dataset.index];
+    const behind = m[2] * node.x + m[6] * node.y + m[10] * node.z + m[14] > 0;
+    label.hidden = behind;
+    if (behind) continue;
+    const at = Graph.graph2ScreenCoords(node.x, node.y, node.z);
+    label.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, 14px)`;
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---- chat
+// No sources means small talk, or that the notes had no answer: move nothing.
+function showSources(nodes) {
+  if (!nodes.length) return;
+  if (nodes.length < 4) return openNode(nodes[0]);
+  closeNode();   // four or more: step back and light the whole cluster
+  light(nodes);
+}
+
+function showReply(question, answer, isError = false) {
+  $("reply").hidden = false;
+  $("question").textContent = question;
+  $("answer").textContent = answer;
+  $("answer").classList.toggle("error", isError);
+  $("sources").replaceChildren();
+  $("meta").textContent = "";
+}
+
+$("ask").onsubmit = event => {
+  event.preventDefault();
+  const sentence = $("input").value.trim();
+  if (!sentence || thinking) return;
+  $("input").value = "";
+  submitSentence(sentence);  // voice.js: routes first, then ask()
+};
+
+// "Remember that ...": say it is remembered only once the server has filed and indexed it.
+async function remember(text) {
+  const question = `remember that ${text}`;
+  if (!text) {
+    showReply("remember that", "Remember what, sir?");
+    return speak("Remember what, sir?");
+  }
+  showReply(question, "filing it");
+  let data;
+  try {
+    const response = await fetch("/remember", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(20000),
+    });
+    data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.node) {
+      throw new Error(data.error || "I could not file that, sir, and it has not been remembered. My server needs restarting.");
+    }
+  } catch (error) {
+    const line = error instanceof TypeError ? "I cannot reach my own server, sir. That has not been remembered."
+      : error.name === "TimeoutError" ? "I had no confirmation that it was filed, sir. Please assume it has not been remembered."
+      : error.message;
+    showReply(question, line, true);
+    $("input").value = question;  // nothing said is lost
+    return speak(line);
+  }
+  showReply(question, data.answer);
+  $("meta").textContent = data.node.path;
+  speak(data.answer);
+  addNote(data).catch(error => {
+    console.error(error);
+    $("meta").textContent += " · saved, but reload the page to see its star";
+  });
+}
+
+let answering = null;  // aborts the answer in progress; see stopEverything()
+
+// The server's reply, one JSON object per line, as the lines arrive.
+async function* readEvents(response) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    const lines = (text + value).split("\n");
+    text = lines.pop();
+    for (const line of lines) if (line) yield JSON.parse(line);
+  }
+}
+
+async function ask(question) {
+  const stop = answering = new AbortController();
+  thinking = true;  // stays true until the last sentence, so the microphone stays off
+  thinkingSince = performance.now();
+  stopSpeaking();
+  syncListening();
+  $("input").disabled = $("send").disabled = true;
+  showReply(question, "thinking");
+  const started = performance.now();
+  const seconds = () => Math.round((performance.now() - started) / 1000);
+  const timer = setInterval(showStatus, 1000);
+  let shown = "", data = null;
+  try {
+    const response = await fetch("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+      signal: stop.signal,
+    });
+    if (!response.ok) throw new Error((await response.json()).error);
+    for await (const event of readEvents(response)) {
+      if (stop.signal.aborted) break;
+      if (event.error) throw new Error(event.error);
+      if (event.sentence) {
+        shown = `${shown} ${event.sentence}`.trim();
+        $("answer").textContent = shown;
+        speak(event.sentence, true);
+      } else data = event;
+    }
+    stop.signal.throwIfAborted();
+    if (!data) throw new TypeError("the answer was cut off");
+    if (data.nodes.some(index => !GRAPH.nodes[index])) await catchUp();
+    $("sources").replaceChildren(...data.nodes.map(chip));
+    $("meta").textContent = `${data.brain} · ${data.model} · ${seconds()} s`;
+    showSources(data.nodes);
+  } catch (error) {
+    if (stop.signal.aborted) {
+      $("answer").textContent = shown || "Stopped.";
+      $("meta").textContent = shown && "stopped";
+    } else {
+      const line = error instanceof TypeError ? "The Jarvis server is not responding. Start it with: python server.py" : error.message;
+      showReply(question, `${shown}\n${line}`.trim(), true);
+      $("input").value = question;
+      speak(line, true);
+    }
+  } finally {
+    clearInterval(timer);
+    thinking = false;
+    answering = null;
+    $("input").disabled = $("send").disabled = false;
+    $("input").focus();
+    syncListening();
+  }
+}
+</script>
+<script src="voice.js"></script>
+</body>
+</html>
